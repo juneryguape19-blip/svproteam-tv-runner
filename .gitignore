@@ -1,1 +1,4 @@
 node_modules
+android/build/
+android/src/com/svproteam/tv/Cfg.java
+*.jks

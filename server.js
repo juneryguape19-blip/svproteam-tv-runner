@@ -273,4 +273,4 @@ http.createServer((req, res) => {
     catch (e) { out = [e.status || 500, { error: e.status ? e.message : 'Internal error' }]; if (!e.status) console.error(e); }
     res.writeHead(out[0], { 'content-type': 'application/json' }).end(JSON.stringify(out[1]));
   });
-}).listen(PORT, '0.0.0.0', () => console.log('tv-runner listening on', PORT));
+}).listen(PORT, '::', () => console.log('tv-runner listening on', PORT));

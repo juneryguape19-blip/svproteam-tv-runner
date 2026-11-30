@@ -1,0 +1,6 @@
+{
+  "tagOwners": { "tag:runner": ["svpt@"], "tag:tv": ["svpt@"] },
+  "acls": [
+    { "action": "accept", "src": ["tag:runner"], "dst": ["tag:tv:5555"] }
+  ]
+}

@@ -1,0 +1,1 @@
+{"name":"svproteam-tv-runner","version":"1.0.0","private":true,"scripts":{"start":"node server.js"},"dependencies":{"@aws-sdk/client-s3":"^3.700.0"}}

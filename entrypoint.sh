@@ -5,7 +5,11 @@ mkdir -p /data/ts /data/.android
 tailscaled --tun=userspace-networking --state=/data/ts/state --socket=/tmp/tailscaled.sock 2>&1 | sed 's/^/[tailscaled] /' &
 (
   for i in $(seq 1 20); do [ -S /tmp/tailscaled.sock ] && break; sleep 1; done
-  if [ -n "$HEADSCALE_URL" ] && [ -n "$TS_AUTHKEY" ]; then
+  # Already registered (state on the volume): tailscaled reconnects by itself. Re-running `up --authkey`
+  # on a registered node breaks the control dial on the custom Headscale port.
+  if [ -s /data/ts/state ] && tailscale --socket=/tmp/tailscaled.sock status --json 2>/dev/null | grep -q '"BackendState": "\(Running\|Starting\|NeedsMachineAuth\)"'; then
+    echo "[tailscale] existing node state, skipping up"
+  elif [ -n "$HEADSCALE_URL" ] && [ -n "$TS_AUTHKEY" ]; then
     timeout 120 tailscale --socket=/tmp/tailscaled.sock up --login-server="$HEADSCALE_URL" --authkey="$TS_AUTHKEY" --hostname="${TS_HOSTNAME:-svpt-runner}" --accept-dns=false 2>&1 | sed 's/^/[tailscale-up] /'
     tailscale --socket=/tmp/tailscaled.sock status 2>&1 | head -5 | sed 's/^/[tailscale-status] /'
   else

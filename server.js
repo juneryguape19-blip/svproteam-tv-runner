@@ -254,6 +254,14 @@ async function route(req, res, body) {
     return [200, { tailscale: ts, actions: Object.keys(ACTIONS), sessions: [...sessions.values()].map((s) => ({ id: s.id, customer: s.customer, expires: new Date(s.expires).toISOString() })) }];
   }
   // Technician side: customers are enrolled here; a session only opens for a Support ID with live consent.
+  // Static assets for the launcher app (wallpapers, APK), read from R2 so the app never needs R2 keys.
+  const am = url.pathname.match(/^\/assets\/(wallpapers|apk)\/([a-z0-9][a-z0-9._-]{0,60})$/);
+  if (req.method === 'GET' && am) {
+    const { client, bucket } = r2(); const { GetObjectCommand } = require('@aws-sdk/client-s3');
+    const o = await client.send(new GetObjectCommand({ Bucket: bucket, Key: `svpt/${am[1]}/${am[2]}` })).catch((e) => { throw bad(e.name === 'NoSuchKey' ? 404 : 502, 'Asset unavailable'); });
+    const type = am[2].endsWith('.jpg') ? 'image/jpeg' : am[2].endsWith('.json') ? 'application/json' : am[2].endsWith('.apk') ? 'application/vnd.android.package-archive' : 'application/octet-stream';
+    return [200, Buffer.from(await o.Body.transformToByteArray()), type];
+  }
   if (req.method === 'POST' && url.pathname === '/customers') return [201, await registry.enroll(body, audit)];
   if (req.method === 'GET' && url.pathname === '/customers') return [200, { customers: registry.list() }];
   if (req.method === 'POST' && url.pathname === '/support/session') {
@@ -296,6 +304,6 @@ http.createServer((req, res) => {
     let out;
     try { out = await route(req, res, raw ? JSON.parse(raw) : {}); }
     catch (e) { out = [e.status || 500, { error: e.status ? e.message : 'Internal error' }]; if (!e.status) console.error(e); }
-    res.writeHead(out[0], { 'content-type': 'application/json' }).end(JSON.stringify(out[1]));
+    res.writeHead(out[0], { 'content-type': out[2] || 'application/json' }).end(Buffer.isBuffer(out[1]) ? out[1] : JSON.stringify(out[1]));
   });
 }).listen(PORT, '::', () => console.log('tv-runner listening on', PORT));

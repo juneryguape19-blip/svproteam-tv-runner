@@ -7,7 +7,7 @@ RUN curl -fsSL https://pkgs.tailscale.com/stable/tailscale_${TS_VERSION}_amd64.t
 WORKDIR /app
 COPY package.json ./
 RUN npm install --omit=dev --no-audit --no-fund
-COPY server.js entrypoint.sh ./
+COPY server.js registry.js entrypoint.sh ./
 RUN chmod +x entrypoint.sh
 ENV HOME=/data PORT=8080
 CMD ["./entrypoint.sh"]

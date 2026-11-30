@@ -7,6 +7,7 @@ const fs = require('node:fs');
 const { execFile, spawn } = require('node:child_process');
 const { promisify } = require('node:util');
 const run = promisify(execFile);
+const registry = require('./registry');
 
 const TOKEN = process.env.RUNNER_TOKEN || '';
 if (TOKEN.length < 24) { console.error('RUNNER_TOKEN (24+ chars) is required'); process.exit(1); }
@@ -42,8 +43,7 @@ function r2() {
   return { client: new S3Client({ region: 'auto', endpoint: `https://${a}.r2.cloudflarestorage.com`, credentials: { accessKeyId: k, secretAccessKey: x } }), bucket: b };
 }
 
-async function startSession({ customer, tailscaleIp, consent, ttlMinutes }) {
-  if (consent !== true) throw bad(400, 'Customer consent is required (consent: true)');
+async function startSession({ customer, tailscaleIp, ttlMinutes }) {
   if (!customer || typeof customer !== 'string' || customer.length > 80) throw bad(400, 'customer is required');
   if (!isTailnetIp(tailscaleIp)) throw bad(400, 'tailscaleIp must be a private tailnet address (100.64.0.0/10)');
   const ttl = Math.min(Math.max(Number(ttlMinutes) || 30, 5), MAX_TTL_MIN);
@@ -57,7 +57,7 @@ async function startSession({ customer, tailscaleIp, consent, ttlMinutes }) {
   try { out = (await run('adb', ['connect', serial], { timeout: 30000 })).stdout; } catch (e) { out = String(e.stdout || e.message); }
   if (!/connected to/.test(out)) { bridge.kill(); throw bad(502, 'Could not reach the TV: ' + out.trim().slice(0, 200)); }
   const id = crypto.randomUUID();
-  const s = { id, customer, ip: tailscaleIp, port, serial, bridge, expires: Date.now() + ttl * 60000, installed: new Set(), undo: [] };
+  const s = { id, customer, ip: tailscaleIp, port, serial, bridge, expires: Date.now() + ttl * 60000, installed: new Set(), undo: registry.undoStack(customer) }; // undo log is persisted per customer, so a rollback still works after the session or the runner restarted
   sessions.set(id, s);
   audit({ ev: 'session_start', id, customer, ip: tailscaleIp, ttl });
   // "unauthorized" means the TV is still waiting for the customer to tap Allow on the screen.
@@ -73,6 +73,9 @@ async function endSession(id, why = 'ended') {
   audit({ ev: 'session_end', id, customer: s.customer, why });
 }
 setInterval(() => { for (const [id, s] of sessions) if (s.expires < Date.now()) endSession(id, 'expired'); }, 30000).unref();
+
+// Read-only diagnostics need the customer's 'diagnose' consent; anything that changes the TV (or looks at its screen) needs 'fix'.
+const READ_ONLY = new Set(['info', 'baseline', 'list_apps', 'net_diag', 'speed_test', 'stream_diag', 'perf_diag', 'app_diag', 'report', 'rollback']);
 
 const ACTIONS = {
   async info(s) {
@@ -250,15 +253,45 @@ async function route(req, res, body) {
     let ts = ''; try { ts = (await run('tailscale', ['--socket=' + TS_SOCK, 'status'], { timeout: 8000 })).stdout.split('\n').slice(0, 20).join('\n'); } catch (e) { ts = String(e.message); }
     return [200, { tailscale: ts, actions: Object.keys(ACTIONS), sessions: [...sessions.values()].map((s) => ({ id: s.id, customer: s.customer, expires: new Date(s.expires).toISOString() })) }];
   }
-  if (req.method === 'POST' && url.pathname === '/sessions') return [201, await startSession(body)];
+  // Technician side: customers are enrolled here; a session only opens for a Support ID with live consent.
+  // Static assets for the launcher app (wallpapers, APK), read from R2 so the app never needs R2 keys.
+  const am = url.pathname.match(/^\/assets\/(wallpapers|apk)\/([a-z0-9][a-z0-9._-]{0,60})$/);
+  if (req.method === 'GET' && am) {
+    const { client, bucket } = r2(); const { GetObjectCommand } = require('@aws-sdk/client-s3');
+    const o = await client.send(new GetObjectCommand({ Bucket: bucket, Key: `svpt/${am[1]}/${am[2]}` })).catch((e) => { throw bad(e.name === 'NoSuchKey' ? 404 : 502, 'Asset unavailable'); });
+    const type = am[2].endsWith('.jpg') ? 'image/jpeg' : am[2].endsWith('.json') ? 'application/json' : am[2].endsWith('.apk') ? 'application/vnd.android.package-archive' : 'application/octet-stream';
+    return [200, Buffer.from(await o.Body.transformToByteArray()), type];
+  }
+  if (req.method === 'POST' && url.pathname === '/customers') return [201, await registry.enroll(body, audit)];
+  if (req.method === 'GET' && url.pathname === '/customers') return [200, { customers: registry.list() }];
+  if (req.method === 'POST' && url.pathname === '/support/session') {
+    const a = registry.authorize(body.supportId, 'diagnose');
+    const left = Math.max(1, Math.floor((a.until - Date.now()) / 60000));
+    return [201, { ...(await startSession({ customer: a.supportId, tailscaleIp: a.ip, ttlMinutes: Math.min(Number(body.ttlMinutes) || 30, left) })), level: a.level }];
+  }
+  // Device side (forwarded by n8n): the TV registers itself, grants/revokes consent, asks for a rollback.
+  if (req.method === 'POST' && url.pathname === '/device/register') return [200, await registry.register(body, audit)];
+  if (req.method === 'POST' && url.pathname === '/device/revoke') {
+    const out = registry.revoke(body, audit);
+    for (const x of [...sessions.values()]) if (x.customer === registry.normId(body.supportId)) await endSession(x.id, 'consent_revoked');
+    return [200, out];
+  }
+  if (req.method === 'POST' && url.pathname === '/device/rollback') {
+    const ip = registry.nodeIp(body.supportId);
+    const t = await startSession({ customer: registry.normId(body.supportId), tailscaleIp: ip, ttlMinutes: 5 });
+    try { audit({ ev: 'customer_rollback', supportId: registry.normId(body.supportId) }); return [200, await ACTIONS.rollback(sessions.get(t.sessionId), {}) ]; }
+    finally { registry.persist(); await endSession(t.sessionId, 'rollback_done'); }
+  }
   const m = url.pathname.match(/^\/sessions\/([0-9a-f-]{36})(\/actions)?$/);
   if (m) {
     const s = sessions.get(m[1]); if (!s || s.expires < Date.now()) throw bad(404, 'Session not found or expired');
     if (req.method === 'DELETE' && !m[2]) { await endSession(s.id, 'closed'); return [200, { ok: true }]; }
     if (req.method === 'POST' && m[2]) {
       const fn = ACTIONS[body.action]; if (!fn) throw bad(400, 'Unknown action. Allowed: ' + Object.keys(ACTIONS).join(', '));
+      try { registry.authorize(s.customer, READ_ONLY.has(body.action) ? 'diagnose' : 'fix'); }
+      catch (e) { if (body.action !== 'rollback') { if (e.status === 403) await endSession(s.id, 'consent_missing'); throw e; } }
       audit({ ev: 'action', id: s.id, customer: s.customer, action: body.action, params: body.params });
-      return [200, await fn(s, body.params || {})];
+      try { return [200, await fn(s, body.params || {})]; } finally { registry.persist(); }
     }
   }
   return [404, { error: 'Not found' }];
@@ -271,6 +304,6 @@ http.createServer((req, res) => {
     let out;
     try { out = await route(req, res, raw ? JSON.parse(raw) : {}); }
     catch (e) { out = [e.status || 500, { error: e.status ? e.message : 'Internal error' }]; if (!e.status) console.error(e); }
-    res.writeHead(out[0], { 'content-type': 'application/json' }).end(JSON.stringify(out[1]));
+    res.writeHead(out[0], { 'content-type': out[2] || 'application/json' }).end(Buffer.isBuffer(out[1]) ? out[1] : JSON.stringify(out[1]));
   });
 }).listen(PORT, '::', () => console.log('tv-runner listening on', PORT));

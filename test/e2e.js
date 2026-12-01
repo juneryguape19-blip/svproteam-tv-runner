@@ -3,6 +3,7 @@ const http = require('node:http'); const { spawn } = require('node:child_process
 const nodes = [{ id: '5', ipAddresses: ['100.64.0.5'], tags: ['tag:tv'], preAuthKey: { id: '11' } }, { id: '6', ipAddresses: ['100.64.0.6'], tags: ['tag:tv'], preAuthKey: { id: '99' } }];
 const hs = http.createServer((req, res) => { res.setHeader('content-type', 'application/json');
   if (req.method === 'POST' && req.url === '/api/v1/preauthkey') return res.end(JSON.stringify({ preAuthKey: { id: '11', key: 'hskey-auth-test' } }));
+  if (req.method === 'DELETE') return res.end('{}');
   if (req.url === '/api/v1/node') return res.end(JSON.stringify({ nodes })); res.statusCode = 404; res.end('{}'); }).listen(19999);
 const env = { ...process.env, RUNNER_TOKEN: 'x'.repeat(32), PORT: '18080', REGISTRY_FILE: '/tmp/e2e-customers.json', HEADSCALE_API_URL: 'http://127.0.0.1:19999', HEADSCALE_API_KEY: 'k' };
 require('node:fs').rmSync(env.REGISTRY_FILE, { force: true });
@@ -24,5 +25,9 @@ const call = async (m, p, b) => { const r = await fetch('http://127.0.0.1:18080'
   [st] = await call('POST', `/sessions/${sid2}/actions`, { action: 'info' }); assert.equal(st, 404, 'session closed on revoke');
   [st] = await call('POST', '/support/session', { supportId: id }); assert.equal(st, 403, 'no consent');
   [st] = await call('POST', '/sessions', { customer: 'x', tailscaleIp: '100.64.0.5', consent: true }); assert.equal(st, 404, 'old self-attested route is gone');
+  [st, e] = await call('POST', '/customers/erase', { supportId: id }); assert.equal(st, 200); assert.equal(e.existed, true);
+  [st, e] = await call('GET', '/customers'); assert.ok(!e.customers.some((c) => c.supportId === id), 'erased customer is gone');
+  [st, e] = await call('POST', '/customers/erase', { supportId: id }); assert.equal(e.existed, false, 'erase is idempotent');
+  [st] = await call('POST', '/support/session', { supportId: id }); assert.equal(st, 404, 'erased Support ID no longer works');
   console.log('ALL OK');
 })().catch((e) => { console.error('FAIL', e.message); process.exitCode = 1; }).finally(() => { srv.kill(); hs.close(); });

@@ -25,9 +25,9 @@ function verify({ raw, signature }) {
   return { ok: true };
 }
 
-async function graph(path, body) {
+async function graph(path, body, method = 'POST') {
   const t = process.env.META_PAGE_ACCESS_TOKEN; if (!t) throw bad(503, 'META_PAGE_ACCESS_TOKEN is not set');
-  const r = await fetch(GRAPH() + path, { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + t }, body: JSON.stringify(body), signal: AbortSignal.timeout(15000) });
+  const r = await fetch(GRAPH() + path, { method, headers: { 'content-type': 'application/json', authorization: 'Bearer ' + t }, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(15000) });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw bad(502, 'Meta rejected the request: ' + String((j.error && j.error.message) || r.status).slice(0, 160));
   return j;
@@ -54,8 +54,20 @@ async function setup() {
     greeting: [{ locale: 'default', text: 'Kumusta! Ako ang SVProTeam assistant. Mag-message ka para sa tulong sa TV, setup o renewal.' }],
     persistent_menu: [{ locale: 'default', composer_input_disabled: false, call_to_actions: [
       { type: 'web_url', title: 'Humingi ng tulong sa TV', url: PORTAL() },
-      { type: 'postback', title: 'Kausapin ang staff', payload: 'TALK_STAFF' }] }],
+      { type: 'postback', title: 'Kausapin ang staff', payload: 'TALK_STAFF' },
+      { type: 'postback', title: 'Burahin ang data ko', payload: 'DELETE_DATA' }] }],
   });
   return { ok: true };
 }
-module.exports = { status, challenge, verify, send, typing, setup, bad };
+
+// Read-only check that the stored Page token belongs to META_PAGE_ID and the app is subscribed to the two fields we use.
+async function validate() {
+  const me = await graph('/me?fields=id,name', undefined, 'GET');
+  const id = process.env.META_PAGE_ID;
+  const subs = await graph('/me/subscribed_apps', undefined, 'GET');
+  const fields = [...new Set(((subs.data || []).flatMap((a) => a.subscribed_fields || [])))];
+  return { tokenValid: true, pageName: me.name, pageIdMatches: !id || String(me.id) === String(id), subscribedFields: fields, messages: fields.includes('messages'), messaging_postbacks: fields.includes('messaging_postbacks') };
+}
+// Subscribes the Page to the messages and messaging_postbacks webhook fields.
+async function subscribe() { await graph('/me/subscribed_apps', { subscribed_fields: ['messages', 'messaging_postbacks'] }); return validate(); }
+module.exports = { status, challenge, verify, send, typing, setup, validate, subscribe, bad };

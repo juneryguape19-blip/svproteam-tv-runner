@@ -33,6 +33,7 @@ Used once during setup so the Page admin can select the SVProTeam Page that the 
 - Stores per Messenger ID: the last 12 messages (6 turns) for at most 24 h, a duplicate-message ID list, a 1 h anti-spam counter, and an 8 h human-handoff pause. All pruned automatically. Execution logs are not saved.
 - Sends message text to OpenAI (gpt-4o-mini) to draft the reply. Not used for training or ads.
 - Escalations email the message text and a one-line summary to staff.
+- Deletion of portal and runner records: the portal link has "Burahin ang data ko" (token holder = verified), which calls POST /customers/erase on the runner: registry record, device connection and enrollment key are removed. Requests by message or email to svpro_team@proton.me are verified by staff (Support ID plus the name and TV model from the request) and done within 30 days.
 - Deletion: menu item "Burahin ang data ko" or text "delete my data" erases the memory and pause immediately and notifies staff to remove portal/runner records for a Support ID within 30 days.
 - Secrets: Page token, App Secret and verify token live only in Railway variables of the svpt-tv-runner service (sealed), never in code, n8n nodes or logs.
 - Every POST to the webhook is verified with `X-Hub-Signature-256` (HMAC SHA-256 with the App Secret) before processing; it fails closed if the secret is missing. GET verification checks the verify token.
@@ -55,7 +56,7 @@ Used once during setup so the Page admin can select the SVProTeam Page that the 
 Hide tokens and secrets; never show the App Secret.
 
 ## Runner endpoints (internal, Bearer RUNNER_TOKEN, called only from n8n)
-`GET /meta/status`, `GET /meta/validate` (Page token belongs to META_PAGE_ID and the subscribed fields), `POST /meta/subscribe`, `/meta/setup`, `/meta/challenge`, `/meta/verify`, `/meta/send`, `/meta/typing`.
+`GET /meta/status`, `GET /meta/validate` (Page token belongs to META_PAGE_ID and the subscribed fields), `POST /meta/subscribe`, `POST /customers/erase`, `/meta/setup`, `/meta/challenge`, `/meta/verify`, `/meta/send`, `/meta/typing`.
 
 ## What still needs the account owner (USER)
-Business Verification, identity checks, OTP; app icon, privacy/terms/deletion URLs and category entered in Meta; add Page and testers; submit the permissions with the screencast. Contact email and legal business name for the app and policy pages.
+Business Verification, identity checks, OTP; app icon, privacy/terms/deletion URLs and category entered in Meta; add Page and testers; submit the permissions with the screencast. Legal business name (not invented here). Contact email on all pages and in the Meta app: svpro_team@proton.me.

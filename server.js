@@ -8,6 +8,7 @@ const { execFile, spawn } = require('node:child_process');
 const { promisify } = require('node:util');
 const run = promisify(execFile);
 const registry = require('./registry');
+const meta = require('./meta');
 
 const TOKEN = process.env.RUNNER_TOKEN || '';
 if (TOKEN.length < 24) { console.error('RUNNER_TOKEN (24+ chars) is required'); process.exit(1); }
@@ -254,6 +255,13 @@ async function route(req, res, body) {
     return [200, { tailscale: ts, actions: Object.keys(ACTIONS), sessions: [...sessions.values()].map((s) => ({ id: s.id, customer: s.customer, expires: new Date(s.expires).toISOString() })) }];
   }
   // Technician side: customers are enrolled here; a session only opens for a Support ID with live consent.
+  // Messenger bridge (called by n8n only; Meta secrets stay in this service's variables).
+  if (url.pathname.startsWith('/meta/')) {
+    const k = url.pathname.slice(6);
+    if (req.method === 'GET' && k === 'status') return [200, meta.status()];
+    if (req.method === 'POST' && ['challenge', 'verify', 'send', 'typing', 'setup'].includes(k)) return [200, await meta[k](body)];
+    return [404, { error: 'Not found' }];
+  }
   // Static assets for the launcher app (wallpapers, APK), read from R2 so the app never needs R2 keys.
   const am = url.pathname.match(/^\/assets\/(wallpapers|apk)\/([a-z0-9][a-z0-9._-]{0,60})$/);
   if (req.method === 'GET' && am) {

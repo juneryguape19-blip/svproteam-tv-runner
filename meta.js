@@ -1,0 +1,61 @@
+'use strict';
+// Facebook Page / Messenger bridge. n8n runs the AI conversation; this module holds the Meta secrets
+// (Railway variables, never n8n nodes) so n8n only ever sees redacted results.
+const crypto = require('node:crypto');
+const bad = (status, msg) => Object.assign(new Error(msg), { status });
+const GRAPH = () => (process.env.META_GRAPH_URL || 'https://graph.facebook.com/v21.0').replace(/\/$/, '');
+const PORTAL = () => process.env.PORTAL_URL || 'https://n8n-production-48a2b784.up.railway.app/webhook/svpt-portal';
+const ALLOWED_PREFIX = () => new URL(PORTAL()).origin + '/';
+const safeEq = (a, b) => { const x = Buffer.from(String(a)), y = Buffer.from(String(b)); return x.length === y.length && crypto.timingSafeEqual(x, y); };
+
+const status = () => ({ pageToken: !!process.env.META_PAGE_ACCESS_TOKEN, appSecret: !!process.env.META_APP_SECRET, verifyToken: !!process.env.META_VERIFY_TOKEN, pageId: !!process.env.META_PAGE_ID, portalUrl: PORTAL() });
+
+function challenge({ mode, token, challenge: ch }) {
+  const v = process.env.META_VERIFY_TOKEN; if (!v) throw bad(503, 'META_VERIFY_TOKEN is not set');
+  if (mode !== 'subscribe' || !token || !safeEq(token, v)) throw bad(403, 'Verify token mismatch');
+  return { challenge: String(ch || '').slice(0, 200) };
+}
+
+// Meta signs the exact request body with the App Secret: X-Hub-Signature-256: sha256=<hex>.
+function verify({ raw, signature }) {
+  const s = process.env.META_APP_SECRET; if (!s) throw bad(503, 'META_APP_SECRET is not set');
+  const m = /^sha256=([0-9a-f]{64})$/i.exec(String(signature || '')); if (typeof raw !== 'string' || !m) throw bad(403, 'Bad signature');
+  const want = crypto.createHmac('sha256', s).update(Buffer.from(raw, 'utf8')).digest('hex');
+  if (!safeEq(m[1].toLowerCase(), want)) throw bad(403, 'Bad signature');
+  return { ok: true };
+}
+
+async function graph(path, body) {
+  const t = process.env.META_PAGE_ACCESS_TOKEN; if (!t) throw bad(503, 'META_PAGE_ACCESS_TOKEN is not set');
+  const r = await fetch(GRAPH() + path, { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + t }, body: JSON.stringify(body), signal: AbortSignal.timeout(15000) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw bad(502, 'Meta rejected the request: ' + String((j.error && j.error.message) || r.status).slice(0, 160));
+  return j;
+}
+const psidOk = (p) => /^\d{5,30}$/.test(String(p || ''));
+
+async function send({ psid, text, buttons }) {
+  if (!psidOk(psid)) throw bad(400, 'psid is invalid');
+  const t = String(text || '').trim().slice(0, 1900); if (!t) throw bad(400, 'text is required');
+  const btn = (Array.isArray(buttons) ? buttons : []).slice(0, 3).map((b) => {
+    const url = String(b && b.url || ''); if (!url.startsWith(ALLOWED_PREFIX())) throw bad(400, 'Button url must point to the SVProTeam portal');
+    return { type: 'web_url', url, title: String(b.title || 'Buksan').slice(0, 20) };
+  });
+  const message = btn.length ? { attachment: { type: 'template', payload: { template_type: 'button', text: t.slice(0, 640), buttons: btn } } } : { text: t };
+  const out = await graph('/me/messages', { messaging_type: 'RESPONSE', recipient: { id: String(psid) }, message });
+  return { ok: true, messageId: out.message_id };
+}
+async function typing({ psid }) { if (!psidOk(psid)) throw bad(400, 'psid is invalid'); await graph('/me/messages', { recipient: { id: String(psid) }, sender_action: 'typing_on' }); return { ok: true }; }
+
+// One-time page setup: Get Started button, greeting and a persistent menu that opens the portal.
+async function setup() {
+  await graph('/me/messenger_profile', {
+    get_started: { payload: 'GET_STARTED' },
+    greeting: [{ locale: 'default', text: 'Kumusta! Ako ang SVProTeam assistant. Mag-message ka para sa tulong sa TV, setup o renewal.' }],
+    persistent_menu: [{ locale: 'default', composer_input_disabled: false, call_to_actions: [
+      { type: 'web_url', title: 'Humingi ng tulong sa TV', url: PORTAL() },
+      { type: 'postback', title: 'Kausapin ang staff', payload: 'TALK_STAFF' }] }],
+  });
+  return { ok: true };
+}
+module.exports = { status, challenge, verify, send, typing, setup, bad };

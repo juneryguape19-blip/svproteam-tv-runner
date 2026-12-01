@@ -8,7 +8,7 @@ const PORTAL = () => process.env.PORTAL_URL || 'https://n8n-production-48a2b784.
 const ALLOWED_PREFIX = () => new URL(PORTAL()).origin + '/';
 const safeEq = (a, b) => { const x = Buffer.from(String(a)), y = Buffer.from(String(b)); return x.length === y.length && crypto.timingSafeEqual(x, y); };
 
-const status = () => ({ pageToken: !!process.env.META_PAGE_ACCESS_TOKEN, appSecret: !!process.env.META_APP_SECRET, verifyToken: !!process.env.META_VERIFY_TOKEN, pageId: !!process.env.META_PAGE_ID, portalUrl: PORTAL() });
+const status = () => ({ pageToken: !!process.env.META_PAGE_ACCESS_TOKEN, systemUserToken: !!process.env.META_SYSTEM_USER_TOKEN, appSecret: !!process.env.META_APP_SECRET, verifyToken: !!process.env.META_VERIFY_TOKEN, pageId: !!process.env.META_PAGE_ID, portalUrl: PORTAL() });
 
 function challenge({ mode, token, challenge: ch }) {
   const v = process.env.META_VERIFY_TOKEN; if (!v) throw bad(503, 'META_VERIFY_TOKEN is not set');
@@ -25,10 +25,44 @@ function verify({ raw, signature }) {
   return { ok: true };
 }
 
-async function graph(path, body, method = 'POST') {
-  const t = process.env.META_PAGE_ACCESS_TOKEN; if (!t) throw bad(503, 'META_PAGE_ACCESS_TOKEN is not set');
+// Page token: prefer one derived from a never-expiring System User token (META_SYSTEM_USER_TOKEN) so the bot does not
+// stop when a hand-generated Page token expires; fall back to META_PAGE_ACCESS_TOKEN.
+const cache = { token: '', at: 0, src: '' };
+const hash = (v) => require('crypto').createHash('sha256').update(String(v)).digest('hex');
+async function pageToken(force) {
+  const su = process.env.META_SYSTEM_USER_TOKEN, direct = process.env.META_PAGE_ACCESS_TOKEN;
+  if (!su) {
+    if (!direct) throw bad(503, 'META_PAGE_ACCESS_TOKEN is not set');
+    if (!process.env.META_APP_SECRET) return direct;
+    // If the pasted token is a USER token, exchange it (official fb_exchange_token) and derive the never-expiring Page token.
+    if (!force && cache.token && cache.src === direct) return cache.token;
+    const file = (process.env.DATA_DIR || '/data') + '/meta-page-token.json';
+    try { const f = JSON.parse(require('fs').readFileSync(file, 'utf8')); if (f.src === hash(direct) && f.token && !force) { cache.token = f.token; cache.src = direct; return f.token; } } catch {}
+    try {
+      const x = await (await fetch(GRAPH() + '/oauth/access_token?' + new URLSearchParams({ grant_type: 'fb_exchange_token', client_id: process.env.META_APP_ID || '4883908755222525', client_secret: process.env.META_APP_SECRET, fb_exchange_token: direct }), { signal: AbortSignal.timeout(15000) })).json();
+      if (!x.access_token) return direct;
+      const j = await (await fetch(GRAPH() + '/me/accounts?fields=id,access_token&limit=100', { headers: { authorization: 'Bearer ' + x.access_token }, signal: AbortSignal.timeout(15000) })).json();
+      const p = ((j && j.data) || []).find((q) => String(q.id) === String(process.env.META_PAGE_ID));
+      if (!p || !p.access_token) return direct;
+      cache.token = p.access_token; cache.src = direct;
+      try { require('fs').writeFileSync(file, JSON.stringify({ src: hash(direct), token: p.access_token }), { mode: 0o600 }); } catch {}
+      return cache.token;
+    } catch { return direct; }
+  }
+  if (!force && cache.token && Date.now() - cache.at < 6 * 36e5) return cache.token;
+  try {
+    const r = await fetch(GRAPH() + '/me/accounts?fields=id,access_token&limit=100', { headers: { authorization: 'Bearer ' + su }, signal: AbortSignal.timeout(15000) });
+    const j = await r.json().catch(() => ({}));
+    const p = ((j && j.data) || []).find((x) => String(x.id) === String(process.env.META_PAGE_ID));
+    if (!r.ok || !p || !p.access_token) throw new Error(String((j.error && j.error.message) || 'Page not found for this System User').slice(0, 160));
+    cache.token = p.access_token; cache.at = Date.now(); return cache.token;
+  } catch (e) { if (direct) return direct; throw bad(502, 'Could not get a Page token from META_SYSTEM_USER_TOKEN: ' + e.message); }
+}
+async function graph(path, body, method = 'POST', retried = false) {
+  const t = await pageToken(retried);
   const r = await fetch(GRAPH() + path, { method, headers: { 'content-type': 'application/json', authorization: 'Bearer ' + t }, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(15000) });
   const j = await r.json().catch(() => ({}));
+  if (!r.ok && !retried && process.env.META_SYSTEM_USER_TOKEN && j.error && j.error.code === 190) return graph(path, body, method, true);
   if (!r.ok) throw bad(502, 'Meta rejected the request: ' + String((j.error && j.error.message) || r.status).slice(0, 400));
   return j;
 }

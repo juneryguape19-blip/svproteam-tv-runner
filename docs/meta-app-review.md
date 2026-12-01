@@ -60,3 +60,12 @@ Hide tokens and secrets; never show the App Secret.
 
 ## What still needs the account owner (USER)
 Business Verification, identity checks, OTP; app icon, privacy/terms/deletion URLs and category entered in Meta; add Page and testers; submit the permissions with the screencast. Legal business name (not invented here). Contact email on all pages and in the Meta app: svpro_team@proton.me.
+
+## Verified state (2026-12-01)
+- App "SVProTeam AI Support" (id 4883908755222525) has the webhook callback https://n8n-production-48a2b784.up.railway.app/webhook/svpt-fb active for `messages` and `messaging_postbacks`; the Page is subscribed to both.
+- Messenger profile is set: Get Started, greeting, menu "Humingi ng tulong sa TV", "Kausapin ang staff", "Burahin ang data ko".
+- Page token scopes: pages_show_list, business_management, pages_messaging, pages_manage_metadata, public_profile. `pages_read_engagement` is not granted and not needed.
+- App settings cannot be changed by API for this app (Meta error #10); paste the URLs above in the dashboard (App settings, Basic).
+
+## Token expiry (action needed)
+The current Page token expires at 17:00 UTC on 2026-12-01. Create a System User token that never expires and add it as `META_SYSTEM_USER_TOKEN` on svpt-tv-runner (this branch derives the Page token from it). Steps: Business Settings, Users, System users, Add (Admin); Add assets: the SVProTeam Page (full control) and the app; Generate token for "SVProTeam AI Support", expiration Never, permissions pages_messaging, pages_manage_metadata, pages_show_list.

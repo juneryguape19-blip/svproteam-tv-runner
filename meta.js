@@ -27,10 +27,28 @@ function verify({ raw, signature }) {
 
 // Page token: prefer one derived from a never-expiring System User token (META_SYSTEM_USER_TOKEN) so the bot does not
 // stop when a hand-generated Page token expires; fall back to META_PAGE_ACCESS_TOKEN.
-const cache = { token: '', at: 0 };
+const cache = { token: '', at: 0, src: '' };
+const hash = (v) => require('crypto').createHash('sha256').update(String(v)).digest('hex');
 async function pageToken(force) {
   const su = process.env.META_SYSTEM_USER_TOKEN, direct = process.env.META_PAGE_ACCESS_TOKEN;
-  if (!su) { if (!direct) throw bad(503, 'META_PAGE_ACCESS_TOKEN is not set'); return direct; }
+  if (!su) {
+    if (!direct) throw bad(503, 'META_PAGE_ACCESS_TOKEN is not set');
+    if (!process.env.META_APP_SECRET) return direct;
+    // If the pasted token is a USER token, exchange it (official fb_exchange_token) and derive the never-expiring Page token.
+    if (!force && cache.token && cache.src === direct) return cache.token;
+    const file = (process.env.DATA_DIR || '/data') + '/meta-page-token.json';
+    try { const f = JSON.parse(require('fs').readFileSync(file, 'utf8')); if (f.src === hash(direct) && f.token && !force) { cache.token = f.token; cache.src = direct; return f.token; } } catch {}
+    try {
+      const x = await (await fetch(GRAPH() + '/oauth/access_token?' + new URLSearchParams({ grant_type: 'fb_exchange_token', client_id: process.env.META_APP_ID || '4883908755222525', client_secret: process.env.META_APP_SECRET, fb_exchange_token: direct }), { signal: AbortSignal.timeout(15000) })).json();
+      if (!x.access_token) return direct;
+      const j = await (await fetch(GRAPH() + '/me/accounts?fields=id,access_token&limit=100', { headers: { authorization: 'Bearer ' + x.access_token }, signal: AbortSignal.timeout(15000) })).json();
+      const p = ((j && j.data) || []).find((q) => String(q.id) === String(process.env.META_PAGE_ID));
+      if (!p || !p.access_token) return direct;
+      cache.token = p.access_token; cache.src = direct;
+      try { require('fs').writeFileSync(file, JSON.stringify({ src: hash(direct), token: p.access_token }), { mode: 0o600 }); } catch {}
+      return cache.token;
+    } catch { return direct; }
+  }
   if (!force && cache.token && Date.now() - cache.at < 6 * 36e5) return cache.token;
   try {
     const r = await fetch(GRAPH() + '/me/accounts?fields=id,access_token&limit=100', { headers: { authorization: 'Bearer ' + su }, signal: AbortSignal.timeout(15000) });

@@ -69,3 +69,6 @@ Business Verification, identity checks, OTP; app icon, privacy/terms/deletion UR
 
 ## Token expiry (action needed)
 The current Page token expires at 17:00 UTC on 2026-12-01. Create a System User token that never expires and add it as `META_SYSTEM_USER_TOKEN` on svpt-tv-runner (this branch derives the Page token from it). Steps: Business Settings, Users, System users, Add (Admin); Add assets: the SVProTeam Page (full control) and the app; Generate token for "SVProTeam AI Support", expiration Never, permissions pages_messaging, pages_manage_metadata, pages_show_list.
+
+## Token self-renewal (verified 2026-12-01)
+If `META_PAGE_ACCESS_TOKEN` is a short-lived USER token, the runner exchanges it once (official `fb_exchange_token`), reads the never-expiring Page token from `/me/accounts` for `META_PAGE_ID`, and stores it in `/data/meta-page-token.json`. Verified: debug_token type PAGE, expires_at 0, subscribed to messages and messaging_postbacks. The user token must still be valid (about 1 to 2 hours) when the runner first uses it.

@@ -39,7 +39,7 @@ async function enroll({ label }, audit) {
   const exp = new Date(Date.now() + 7 * 864e5).toISOString();
   const k = (await hs('POST', '/preauthkey', { user: HS_USER, reusable: false, ephemeral: false, expiration: exp, aclTags: ['tag:tv'] })).preAuthKey;
   db[id] = { created: new Date().toISOString(), label: String(label || '').slice(0, 60), authKeyId: String(k.id), node: null, consent: null };
-  save(); audit({ ev: 'enroll', supportId: id, label: db[id].label });
+  save(); audit({ ev: 'enroll', supportId: id });
   return { supportId: id, authKey: k.key, authKeyExpires: exp };
 }
 
@@ -63,6 +63,17 @@ async function register({ supportId, tsIp, level, minutes, info }, audit) {
   c.info = { model: String(info && info.model || '').slice(0, 60), sdk: Number(info && info.sdk) || 0 };
   save(); audit({ ev: 'consent_given', supportId: id, level, minutes: min });
   return { ok: true, level, until: new Date(c.consent.until).toISOString() };
+}
+
+// Erases everything held for a Support ID: registry record (label, device model, consent, undo log) and the
+// Headscale node or unused enrollment key. Only the Support ID stays in the audit log with the event name.
+async function erase({ supportId }, audit) {
+  const id = normId(supportId); const c = db[id]; if (!c) return { ok: true, existed: false };
+  const failed = [];
+  if (c.node && c.node.id) { try { await hs('DELETE', '/node/' + encodeURIComponent(c.node.id)); } catch (e) { failed.push('node'); } }
+  else if (c.authKeyId) { try { await hs('POST', '/preauthkey/expire', { id: c.authKeyId }); } catch (e) { failed.push('key'); } }
+  delete db[id]; save(); audit({ ev: 'erased', supportId: id, headscaleCleanupFailed: failed });
+  return { ok: true, existed: true, headscaleCleanupFailed: failed };
 }
 
 function revoke({ supportId }, audit) {
@@ -91,4 +102,4 @@ const persist = () => { try { save(); } catch {} };
 
 const list = () => Object.entries(db).map(([id, c]) => ({ supportId: id, label: c.label, created: c.created, bound: !!c.node, consent: c.consent && c.consent.until > Date.now() ? { level: c.consent.level, until: new Date(c.consent.until).toISOString() } : null, model: c.info && c.info.model }));
 
-module.exports = { undoStack, persist, nodeIp, enroll, register, revoke, authorize, list, normId, bad };
+module.exports = { erase, undoStack, persist, nodeIp, enroll, register, revoke, authorize, list, normId, bad };

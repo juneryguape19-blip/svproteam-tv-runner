@@ -272,6 +272,11 @@ async function route(req, res, body) {
     return [200, Buffer.from(await o.Body.transformToByteArray()), type];
   }
   if (req.method === 'POST' && url.pathname === '/customers') return [201, await registry.enroll(body, audit)];
+  if (req.method === 'POST' && url.pathname === '/customers/erase') {
+    const id = registry.normId(body.supportId);
+    for (const x of [...sessions.values()]) if (x.customer === id) await endSession(x.id, 'customer_erased');
+    return [200, await registry.erase({ supportId: id }, audit)];
+  }
   if (req.method === 'GET' && url.pathname === '/customers') return [200, { customers: registry.list() }];
   if (req.method === 'POST' && url.pathname === '/support/session') {
     const a = registry.authorize(body.supportId, 'diagnose');

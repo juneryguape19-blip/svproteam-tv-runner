@@ -244,6 +244,7 @@ public class MainActivity extends Activity {
       Panel p = stack.peek(); p.rows.clear();
       p.rows.add(new Row("Wallpaper", "Auto-rotate / pumili", new Runnable() { public void run() { openWallpaper(); } }));
       p.rows.add(new Row("Mga app sa Home", "I-pin o alisin", new Runnable() { public void run() { stack.clear(); screen = 1; af = 0; atop = 0; v.invalidate(); } }));
+      p.rows.add(new Row("Manood: Mag-sign up sa Stremio", "Piliin ang mga serbisyong gusto mo sa iisang lugar", new Runnable() { public void run() { openWatch(); } }));
       p.rows.add(new Row("Tulong at Troubleshooting", "Speed test, Wi-Fi, optimization, remote support", new Runnable() { public void run() { openTools(); } }));
       p.rows.add(new Row("Gamitin ang Original UI", "Bumalik sa dating Home ng TV", new Runnable() { public void run() { openOriginal(); } }));
       p.rows.add(new Row("About", "SVProTeam TV 1.0.0", new Runnable() { public void run() { openAbout(); } }));
@@ -279,6 +280,11 @@ public class MainActivity extends Activity {
       p.rows.add(new Row("I-update ang mga wallpaper", "Kunin ang bago mula sa SVProTeam", new Runnable() { public void run() { syncWallpapers(); toast("Chine-check ang mga bagong wallpaper"); } }));
     } };
     push(p); p.refresh.run();
+  }
+
+  void openWatch() {
+    try { startActivity(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://svproteam-production.up.railway.app/a/ju19")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); }
+    catch (Exception e) { toast("Walang browser sa TV na ito. Buksan ang Stremio app o ang link sa cellphone: svproteam-production.up.railway.app/a/ju19"); }
   }
 
   void openTools() {

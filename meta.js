@@ -64,20 +64,20 @@ async function setup() {
 async function validate() {
   const out = { tokenValid: false };
   const id = process.env.META_PAGE_ID;
-  const me = await graph('/me?fields=id,name', undefined, 'GET');
-  Object.assign(out, { tokenValid: true, pageName: me.name, pageIdMatches: !id || String(me.id) === String(id) });
+  const me = await graph('/me?fields=id', undefined, 'GET');
+  Object.assign(out, { tokenValid: true, pageIdMatches: !id || String(me.id) === String(id) });
   try {
     const prof = await graph('/me/messenger_profile?fields=get_started,persistent_menu,greeting', undefined, 'GET');
     const p = (prof.data && prof.data[0]) || {};
     out.menu = { getStarted: !!p.get_started, greeting: !!(p.greeting && p.greeting.length), items: ((p.persistent_menu && p.persistent_menu[0] && p.persistent_menu[0].call_to_actions) || []).map((c) => c.title) };
   } catch (e) { out.menuError = e.message; }
   try {
-    const subs = await graph('/me/subscribed_apps', undefined, 'GET');
+    const subs = await graph('/' + encodeURIComponent(id || 'me') + '/subscribed_apps', undefined, 'GET');
     const fields = [...new Set(((subs.data || []).flatMap((x) => x.subscribed_fields || [])))];
     Object.assign(out, { subscribedFields: fields, messages: fields.includes('messages'), messaging_postbacks: fields.includes('messaging_postbacks') });
   } catch (e) { out.subscriptionError = e.message; }
   return out;
 }
 // Subscribes the Page to the messages and messaging_postbacks webhook fields.
-async function subscribe() { await graph('/me/subscribed_apps', { subscribed_fields: ['messages', 'messaging_postbacks'] }); return validate(); }
+async function subscribe() { await graph('/' + encodeURIComponent(process.env.META_PAGE_ID || 'me') + '/subscribed_apps', { subscribed_fields: ['messages', 'messaging_postbacks'] }); return validate(); }
 module.exports = { status, challenge, verify, send, typing, setup, validate, subscribe, bad };

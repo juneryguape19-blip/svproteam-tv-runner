@@ -114,4 +114,36 @@ async function validate() {
 }
 // Subscribes the Page to the messages and messaging_postbacks webhook fields.
 async function subscribe() { await graph('/' + encodeURIComponent(process.env.META_PAGE_ID || 'me') + '/subscribed_apps', { subscribed_fields: ['messages', 'messaging_postbacks'] }); return validate(); }
-module.exports = { status, challenge, verify, send, typing, setup, validate, subscribe, bad };
+// Token health for monitoring: what Meta's /debug_token says about the token used to send messages (never returns the token).
+// critical = Messenger is, or is about to be, down; warning = act soon. Marketing scopes are reported for information only.
+const MESSENGER_SCOPES = ['pages_messaging'];
+const MARKETING_SCOPES = ['pages_manage_posts', 'pages_read_engagement', 'publish_video', 'pages_show_list'];
+async function health() {
+  const out = { level: 'ok', valid: false, problems: [], warnings: [], checkedAt: new Date().toISOString() };
+  const fail = (msg) => { out.level = 'critical'; out.problems.push(msg); return out; };
+  const secret = process.env.META_APP_SECRET, appId = process.env.META_APP_ID || '4883908755222525';
+  if (!secret) return fail('META_APP_SECRET is not set');
+  let token; try { token = await pageToken(); } catch (e) { return fail('No Page token: ' + String(e.message).slice(0, 120)); }
+  let d, j;
+  try {
+    const r = await fetch(GRAPH() + '/debug_token?' + new URLSearchParams({ input_token: token, access_token: appId + '|' + secret }), { signal: AbortSignal.timeout(15000) });
+    j = await r.json().catch(() => ({})); d = j.data;
+  } catch (e) { return fail('Could not reach Meta: ' + String(e.message).slice(0, 80)); }
+  if (!d) return fail('Meta debug_token failed: ' + String((j.error && j.error.message) || 'no data').slice(0, 160));
+  const now = Date.now() / 1000, days = (t) => (t ? Math.floor((t - now) / 86400) : null);
+  const scopes = d.scopes || [];
+  Object.assign(out, { valid: d.is_valid === true, type: d.type, appId: d.app_id, appName: d.application, scopes,
+    neverExpires: !d.expires_at, expiresAt: d.expires_at || 0, daysLeft: days(d.expires_at), dataAccessDaysLeft: days(d.data_access_expires_at),
+    messenger: { granted: MESSENGER_SCOPES.filter((x) => scopes.includes(x)), missing: MESSENGER_SCOPES.filter((x) => !scopes.includes(x)) },
+    marketing: { granted: MARKETING_SCOPES.filter((x) => scopes.includes(x)), missing: MARKETING_SCOPES.filter((x) => !scopes.includes(x)) } });
+  if (!out.valid) fail('Token is invalid or expired' + (d.error && d.error.message ? ': ' + String(d.error.message).slice(0, 140) : ''));
+  if (out.messenger.missing.length) fail('Missing Messenger permission: ' + out.messenger.missing.join(', '));
+  if (process.env.META_PAGE_ID && d.profile_id && String(d.profile_id) !== String(process.env.META_PAGE_ID)) fail('Token belongs to a different Page than META_PAGE_ID');
+  if (out.valid && out.daysLeft !== null) (out.daysLeft <= 7 ? out.problems : out.daysLeft <= 14 ? out.warnings : []).push(`Token expires in ${out.daysLeft} day(s)`);
+  if (out.valid && out.dataAccessDaysLeft !== null) (out.dataAccessDaysLeft <= 14 ? out.problems : out.dataAccessDaysLeft <= 30 ? out.warnings : []).push(`Data access window ends in ${out.dataAccessDaysLeft} day(s)`);
+  if (String(d.app_id) !== String(appId)) out.warnings.push('META_APP_ID does not match the app that issued the token');
+  if (d.type && d.type !== 'PAGE') out.warnings.push('Token type is ' + d.type + ', a Page token is expected');
+  if (out.problems.length) out.level = 'critical'; else if (out.warnings.length) out.level = 'warning';
+  return out;
+}
+module.exports = { status, challenge, verify, send, typing, setup, validate, subscribe, health, bad };

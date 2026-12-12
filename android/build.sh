@@ -4,7 +4,7 @@
 set -e
 cd "$(dirname "$0")"
 SDK=${ANDROID_HOME:-/opt/android}; BT=$SDK/build-tools/34.0.0; JAR=$SDK/platforms/android-33/android.jar
-: "${SVPT_DEVKEY:?set SVPT_DEVKEY}"; BASE=${SVPT_BASE:-https://n8n-production-48a2b784.up.railway.app/webhook/}
+: "${SVPT_DEVKEY:?set SVPT_DEVKEY}"; BASE=${SVPT_BASE:-https://help.svproteam.com/webhook/}
 KS=${KS:-/root/.svpt-release.jks}; KSP=${KS_PASS_FILE:-/root/.svpt_ks_pass}
 export SVPT_KSP=$(cat "$KSP")
 rm -rf build && mkdir -p build/gen build/classes build/dex

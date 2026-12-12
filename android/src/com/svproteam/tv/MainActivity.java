@@ -30,8 +30,8 @@ import java.util.concurrent.Executors;
  */
 public class MainActivity extends Activity {
   static final int PURPLE = 0xFF8B5CF6;
-  static final String[][] FAVS = {{"netflix", "com.netflix.ninja"}, {"youtube", "com.google.android.youtube.tv"}, {"stremio", "com.stremio.one"},
-      {"nuvio", ""}, {"jellyfin", "org.jellyfin.androidtv"}, {"disney", "com.disney.disneyplus"}, {"prime video", "com.amazon.amazonvideo.livingroom"}};
+  static final String[][] FAVS = {{"netflix", "com.netflix.ninja"}, {"youtube", "com.google.android.youtube.tv"},
+      {"disney", "com.disney.disneyplus"}, {"prime video", "com.amazon.amazonvideo.livingroom"}};
   static final int[] INTERVALS = {5, 15, 30, 60};
 
   static final class App { String pkg, label; ComponentName cn; ResolveInfo ri; }
@@ -244,7 +244,6 @@ public class MainActivity extends Activity {
       Panel p = stack.peek(); p.rows.clear();
       p.rows.add(new Row("Wallpaper", "Auto-rotate / pumili", new Runnable() { public void run() { openWallpaper(); } }));
       p.rows.add(new Row("Mga app sa Home", "I-pin o alisin", new Runnable() { public void run() { stack.clear(); screen = 1; af = 0; atop = 0; v.invalidate(); } }));
-      p.rows.add(new Row("Manood: Mag-sign up sa Stremio", "Piliin ang mga serbisyong gusto mo sa iisang lugar", new Runnable() { public void run() { openWatch(); } }));
       p.rows.add(new Row("Tulong at Troubleshooting", "Speed test, Wi-Fi, optimization, remote support", new Runnable() { public void run() { openTools(); } }));
       p.rows.add(new Row("Gamitin ang Original UI", "Bumalik sa dating Home ng TV", new Runnable() { public void run() { openOriginal(); } }));
       p.rows.add(new Row("About", "SVProTeam TV 1.0.0", new Runnable() { public void run() { openAbout(); } }));
@@ -282,11 +281,6 @@ public class MainActivity extends Activity {
     push(p); p.refresh.run();
   }
 
-  void openWatch() {
-    try { startActivity(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://svproteam-production.up.railway.app/a/ju19")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); }
-    catch (Exception e) { toast("Walang browser sa TV na ito. Buksan ang Stremio app o ang link sa cellphone: svproteam-production.up.railway.app/a/ju19"); }
-  }
-
   void openTools() {
     Panel p = new Panel(); p.title = "Tulong at Troubleshooting";
     p.rows.add(new Row("Speed Test", "Sukatin ang bilis ng internet", new Runnable() { public void run() { runSpeed(); } }));
@@ -307,7 +301,7 @@ public class MainActivity extends Activity {
         if (mbps < 0) { p.rows.add(new Row("Resulta", "Walang internet o hindi maabot ang test server", null)); }
         else {
           p.rows.add(new Row("Download", String.format(Locale.US, "%.1f Mbps", mbps), null));
-          p.rows.add(new Row("Para sa streaming", mbps >= 25 ? "Kaya ang 4K" : mbps >= 8 ? "Maayos ang HD" : mbps >= 4 ? "SD/HD lang, maaaring mag-buffer" : "Masyadong mabagal - ilapit sa router o gumamit ng LAN", null));
+          p.rows.add(new Row("Para sa video", mbps >= 25 ? "Kaya ang 4K" : mbps >= 8 ? "Maayos ang HD" : mbps >= 4 ? "SD/HD lang, maaaring mag-buffer" : "Masyadong mabagal - ilapit sa router o gumamit ng LAN", null));
         }
         p.rows.add(new Row("Ulitin", "", new Runnable() { public void run() { pop(); runSpeed(); } }));
         v.invalidate();

@@ -244,6 +244,17 @@ const ACTIONS = {
   },
 };
 
+const STUDIO_NAME = /^[a-z0-9][a-z0-9-]{0,60}\.mp4$/;
+// Loads a studio video for posting: R2 copy first (survives editor restarts), then the editor itself.
+async function studioLoad(name) {
+  if (!STUDIO_NAME.test(String(name || ''))) return undefined;
+  try {
+    const { client, bucket } = r2(); const { GetObjectCommand } = require('@aws-sdk/client-s3');
+    const o = await client.send(new GetObjectCommand({ Bucket: bucket, Key: 'svpt/studio/' + name }));
+    return Buffer.from(await o.Body.transformToByteArray());
+  } catch (e) { return undefined; }
+}
+
 async function route(req, res, body) {
   const url = new URL(req.url, 'http://x');
   if (req.method === 'GET' && url.pathname === '/health') return [200, { ok: true, sessions: sessions.size }];
@@ -262,8 +273,20 @@ async function route(req, res, body) {
     if (req.method === 'GET' && k === 'validate') return [200, await meta.validate()];
     if (req.method === 'GET' && k === 'health') return [200, await meta.health()];
     if (req.method === 'GET' && k === 'reel-status') return [200, await meta.reelStatus({ id: url.searchParams.get('id') })];
-    if (req.method === 'POST' && ['challenge', 'verify', 'send', 'typing', 'setup', 'subscribe', 'reel'].includes(k)) return [200, await meta[k](body)];
+    if (req.method === 'POST' && k === 'reel') return [200, await meta.reel({ ...body, buffer: await studioLoad(body.video) })];
+    if (req.method === 'POST' && ['challenge', 'verify', 'send', 'typing', 'setup', 'subscribe'].includes(k)) return [200, await meta[k](body)];
     return [404, { error: 'Not found' }];
+  }
+  // Boss Choyakz Studio: copy a finished video from the private editor to R2 so it survives until its scheduled post.
+  if (req.method === 'POST' && url.pathname === '/studio/save') {
+    const name = String(body.video || '');
+    if (!STUDIO_NAME.test(name)) throw bad(400, 'video must be a studio file name like script-12.mp4');
+    const vr = await fetch(meta.STUDIO() + name, { headers: { authorization: 'Bearer ' + TOKEN }, signal: AbortSignal.timeout(120000) });
+    if (!vr.ok) throw bad(404, 'Studio video not found (' + vr.status + ')');
+    const buf = Buffer.from(await vr.arrayBuffer());
+    const { client, bucket } = r2(); const { PutObjectCommand } = require('@aws-sdk/client-s3');
+    await client.send(new PutObjectCommand({ Bucket: bucket, Key: 'svpt/studio/' + name, Body: buf, ContentType: 'video/mp4' }));
+    return [200, { ok: true, bytes: buf.length, key: 'svpt/studio/' + name }];
   }
   // Static assets for the launcher app (wallpapers, APK), read from R2 so the app never needs R2 keys.
   const am = url.pathname.match(/^\/assets\/(wallpapers|apk)\/([a-z0-9][a-z0-9._-]{0,60})$/);

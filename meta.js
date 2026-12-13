@@ -149,16 +149,19 @@ async function health() {
 // Facebook Reels publishing for the Boss Choyakz Studio. The video comes only from the private studio editor
 // (STUDIO_VIDEO_BASE, Railway private network); the Page token never leaves this service.
 const STUDIO = () => (process.env.STUDIO_VIDEO_BASE || 'http://studio-editor.railway.internal:8080/videos/').replace(/\/?$/, '/');
-async function reel({ video, description, scheduledTime }) {
+async function reel({ video, description, scheduledTime, buffer }) {
   const page = process.env.META_PAGE_ID; if (!page) throw bad(503, 'META_PAGE_ID is not set');
   if (!/^[a-z0-9][a-z0-9-]{0,60}\.mp4$/.test(String(video || ''))) throw bad(400, 'video must be a studio file name like script-12.mp4');
   const desc = String(description || '').slice(0, 2200);
   const when = Number(scheduledTime || 0);
   const now = Math.floor(Date.now() / 1000);
   if (when && (when < now + 15 * 60 || when > now + 29 * 86400)) throw bad(400, 'scheduledTime must be 15 minutes to 29 days from now');
-  const vr = await fetch(STUDIO() + video, { headers: { authorization: 'Bearer ' + process.env.RUNNER_TOKEN }, signal: AbortSignal.timeout(120000) });
-  if (!vr.ok) throw bad(404, 'Studio video not found (' + vr.status + ')');
-  const buf = Buffer.from(await vr.arrayBuffer());
+  let buf = buffer;
+  if (!buf) {
+    const vr = await fetch(STUDIO() + video, { headers: { authorization: 'Bearer ' + process.env.RUNNER_TOKEN }, signal: AbortSignal.timeout(120000) });
+    if (!vr.ok) throw bad(404, 'Studio video not found (' + vr.status + ')');
+    buf = Buffer.from(await vr.arrayBuffer());
+  }
   if (buf.length < 50000 || buf.length > 1024 * 1024 * 1024) throw bad(400, 'Video size is not valid');
   const start = await graph('/' + encodeURIComponent(page) + '/video_reels', { upload_phase: 'start' });
   if (!start.video_id) throw bad(502, 'Meta did not return a video id');
@@ -176,4 +179,4 @@ async function reelStatus({ id }) {
   if (!/^\d{5,30}$/.test(String(id || ''))) throw bad(400, 'id is invalid');
   return graph('/' + id + '?fields=status,permalink_url,published,scheduled_publish_time', undefined, 'GET');
 }
-module.exports = { status, challenge, verify, send, typing, setup, validate, subscribe, health, reel, reelStatus, bad };
+module.exports = { status, challenge, verify, send, typing, setup, validate, subscribe, health, reel, reelStatus, STUDIO, bad };

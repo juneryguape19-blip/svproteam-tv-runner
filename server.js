@@ -261,7 +261,8 @@ async function route(req, res, body) {
     if (req.method === 'GET' && k === 'status') return [200, meta.status()];
     if (req.method === 'GET' && k === 'validate') return [200, await meta.validate()];
     if (req.method === 'GET' && k === 'health') return [200, await meta.health()];
-    if (req.method === 'POST' && ['challenge', 'verify', 'send', 'typing', 'setup', 'subscribe'].includes(k)) return [200, await meta[k](body)];
+    if (req.method === 'GET' && k === 'reel-status') return [200, await meta.reelStatus({ id: url.searchParams.get('id') })];
+    if (req.method === 'POST' && ['challenge', 'verify', 'send', 'typing', 'setup', 'subscribe', 'reel'].includes(k)) return [200, await meta[k](body)];
     return [404, { error: 'Not found' }];
   }
   // Static assets for the launcher app (wallpapers, APK), read from R2 so the app never needs R2 keys.
